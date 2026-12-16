@@ -2433,6 +2433,15 @@ static uint32_t rt_qw, rt_qr;
 #else
 #define TX_IDLE(c) (c)
 #endif
+/* a firmware's trace of EP1 IN (empty without one): each packet as TxPktRdy is set (src 1 the poll or the mirror's pump, 2
+ * usb_midi_rt; was: TXCSR1 at the look before the packet was made; now: just before TxPktRdy), and the host no longer
+ * taking them (tx_deaf). From the interrupt, or with the interrupts off */
+#ifndef FELUCCA_EP1_NOTE
+#define FELUCCA_EP1_NOTE(src, p, n, was, now) ((void)0)
+#endif
+#ifndef FELUCCA_EP1_STOP
+#define FELUCCA_EP1_STOP() ((void)0)
+#endif
 static uint32_t tx_wait;
 static uint8_t tx_deaf;                                 /* nobody reading: notes, clock and frames dropped */
 static void ep1_tx_(uint32_t pump)                     /* pump: the main loop's call (usb_mirror_pump), not the poll */
@@ -2455,8 +2464,10 @@ static void ep1_tx_(uint32_t pump)                     /* pump: the main loop's 
             return;                                     /* (the stall counts the poll's waits only: a pump calls fast) */
         if (tx_wait < FELUCCA_MIDI_TX_STALL_POLLS)
             tx_wait++;
-        else
+        else {
             tx_deaf = 1;                                /* nobody reads (the packet stays in the FIFO) */
+            FELUCCA_EP1_STOP();
+        }
         if (tx_deaf) {                                  /* drop what waits (as a bus reset does): no stale burst later */
             mo_r = mo_w;
 #if FELUCCA_MIDI_RT
@@ -2529,7 +2540,11 @@ static void ep1_tx_(uint32_t pump)                     /* pump: the main loop's 
     if (!n)
         return;
     fm1_usb_ep_send(1, ep1tx, n);
-    sie_wr(S_TXCSR1, sie_rd(S_TXCSR1) | 0x01u);
+    {
+        uint32_t now = sie_rd(S_TXCSR1);
+        sie_wr(S_TXCSR1, now | 0x01u);
+        FELUCCA_EP1_NOTE(1u, ep1tx, n, csr, now);
+    }
     usb.tx_pkts++;
 }
 static void ep1_tx(void) { ep1_tx_(0); }
@@ -4012,7 +4027,11 @@ static void usb_midi_rt_kick(void)
         rt_qr++;
     }
     fm1_usb_ep_send(1, ep1rt, n);
-    sie_wr(S_TXCSR1, sie_rd(S_TXCSR1) | 0x01u);
+    {
+        uint32_t now = sie_rd(S_TXCSR1);
+        sie_wr(S_TXCSR1, now | 0x01u);
+        FELUCCA_EP1_NOTE(2u, ep1rt, n, csr, now);
+    }
     usb.tx_pkts++;
 }
 /* a USB-MIDI packet (a clock tick, Start, Stop) to the computer now; 0 when 8 are already waiting (dropped) */
